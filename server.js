@@ -10,6 +10,14 @@ for (const line of fs.readFileSync(path.join(__dirname, ".env"), "utf8").split("
 }
 const API_KEY = process.env.UL_API_KEY;
 const URL_ = "https://api.ultralytics.com/v1/predict";
+const auth = { Authorization: `Bearer ${API_KEY}` };
+async function balanceCents() {
+  try {
+    const r = await fetch("https://api.ultralytics.com/v1/account/summary", { headers: auth });
+    const j = await r.json();
+    return typeof j.creditsCents === "number" ? j.creditsCents : null;
+  } catch { return null; }
+}
 const PORT = process.env.PORT || 3000;
 
 http.createServer(async (req, res) => {
@@ -22,9 +30,13 @@ http.createServer(async (req, res) => {
       form.append("model", "vlm-2b");
       for (const c of classes) form.append("classes", c);
       form.append("file", new Blob([Buffer.from(image, "base64")], { type: "image/jpeg" }), "image.jpg");
-      const r = await fetch(URL_, { method: "POST", headers: { Authorization: `Bearer ${API_KEY}` }, body: form });
+      const before = await balanceCents();
+      const r = await fetch(URL_, { method: "POST", headers: auth, body: form });
+      const text = await r.text();
+      const after = await balanceCents();
+      let result; try { result = JSON.parse(text); } catch { result = { raw: text }; }
       res.writeHead(r.status, { "Content-Type": "application/json" });
-      res.end(await r.text());
+      res.end(JSON.stringify({ result, billing: { beforeCents: before, afterCents: after } }));
     } catch (e) {
       res.writeHead(500, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: String(e) }));

@@ -16,6 +16,8 @@ pre{background:#f4f4f4;padding:1rem;overflow:auto;max-height:300px}
 <button id="go" disabled>Detect</button> <span id="info"></span>
 <canvas id="cv"></canvas>
 <div id="stats" style="margin-top:1rem;font-weight:600"></div>
+<div id="bill" style="margin:.3rem 0;font-weight:600"></div>
+<div><button id="copy" disabled>Copy JSON</button> <button id="dl" disabled>Download .json</button></div>
 <pre id="out"></pre>
 <script>
 const MAX_W=1920, MAX_H=1080;
@@ -43,16 +45,20 @@ async function load(f){
 $("go").onclick=async()=>{
   const classes=$("classes").value.split(",").map(s=>s.trim()).filter(Boolean);
   if(!blob||!classes.length)return;
-  $("go").disabled=true; $("out").textContent="Sending…"; $("stats").textContent="";
+  $("go").disabled=true; $("out").textContent="Sending…"; $("stats").textContent="";$("bill").textContent="";
   const b64=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result.split(",")[1]);fr.readAsDataURL(blob)});
   try{
     const t0=performance.now();
     const r=await fetch("/api/predict",{method:"POST",body:JSON.stringify({image:b64,classes})});
-    const text=await r.text();
+    const w=await r.json();
     const ms=performance.now()-t0;
+    const j=w.result, bl=w.billing||{};
+    const text=JSON.stringify(j,null,2);
     $("stats").textContent=`Inference time: ${ms.toFixed(0)} ms · Response size: ${(new Blob([text]).size/1024).toFixed(2)} KB`;
-    const j=JSON.parse(text);
-    $("out").textContent=JSON.stringify(j,null,2);
+    const usd=c=>c==null?"n/a":"$"+(c/100).toFixed(2);
+    const cost=(bl.beforeCents!=null&&bl.afterCents!=null)?bl.beforeCents-bl.afterCents:null;
+    $("bill").textContent=`Cost: ${cost==null?"n/a":"$"+(cost/100).toFixed(4)} · Balance: ${usd(bl.afterCents)}`+(cost===0?" (no charge detected – vlm-2b is free for a limited time, or billing not yet settled)":"");
+    $("out").textContent=text; $("copy").disabled=$("dl").disabled=false;
     ctx.putImageData(img,0,0); draw(j);
   }catch(e){$("out").textContent=String(e)}
   $("go").disabled=false;
@@ -78,4 +84,6 @@ function draw(j){
     ctx.fillStyle="#0f0";ctx.fillText(t,x1+3,Math.max(14,y1-4));
   }
 }
+$("copy").onclick=async()=>{await navigator.clipboard.writeText($("out").textContent);$("copy").textContent="Copied!";setTimeout(()=>$("copy").textContent="Copy JSON",1200)};
+$("dl").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([$("out").textContent],{type:"application/json"}));a.download=`detection-${Date.now()}.json`;a.click();URL.revokeObjectURL(a.href)};
 </script></body></html>
