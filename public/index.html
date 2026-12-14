@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Ultralytics VLM Detect</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem}
+#drop{border:2px dashed #888;border-radius:10px;padding:2rem;text-align:center;cursor:pointer}
+#drop.over{background:#eef}
+input[type=text]{width:100%;padding:.6rem;font-size:1rem;box-sizing:border-box;margin:.5rem 0}
+button{padding:.6rem 1.2rem;font-size:1rem}
+canvas{max-width:100%;margin-top:1rem;border-radius:6px}
+pre{background:#f4f4f4;padding:1rem;overflow:auto;max-height:300px}
+</style></head><body>
+<h2>Ultralytics VLM – detect objects</h2>
+<div id="drop">Drop a photo here or click to choose<input id="file" type="file" accept="image/*" hidden></div>
+<label>What to detect (comma separated)
+<input id="classes" type="text" value="person, face" placeholder="e.g. person, red car, helmet"></label>
+<button id="go" disabled>Detect</button> <span id="info"></span>
+<canvas id="cv"></canvas>
+<pre id="out"></pre>
+<script>
+const MAX_W=1920, MAX_H=1080;
+let blob=null, img=null;
+const $=id=>document.getElementById(id), cv=$("cv"), ctx=cv.getContext("2d");
+const drop=$("drop"), fileIn=$("file");
+drop.onclick=()=>fileIn.click();
+drop.ondragover=e=>{e.preventDefault();drop.classList.add("over")};
+drop.ondragleave=()=>drop.classList.remove("over");
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove("over");load(e.dataTransfer.files[0])};
+fileIn.onchange=()=>load(fileIn.files[0]);
+
+async function load(f){
+  if(!f||!f.type.startsWith("image/"))return;
+  const bmp=await createImageBitmap(f,{imageOrientation:"from-image"});
+  const s=Math.min(1,MAX_W/bmp.width,MAX_H/bmp.height); // fit within HD, never upscale
+  cv.width=Math.round(bmp.width*s); cv.height=Math.round(bmp.height*s);
+  ctx.drawImage(bmp,0,0,cv.width,cv.height);
+  blob=await new Promise(r=>cv.toBlob(r,"image/jpeg",0.85));
+  img=ctx.getImageData(0,0,cv.width,cv.height);
+  $("info").textContent=`${bmp.width}x${bmp.height} (${(f.size/1024).toFixed(0)} KB) → ${cv.width}x${cv.height} (${(blob.size/1024).toFixed(0)} KB)`;
+  $("go").disabled=false; $("out").textContent="";
+}
+
+$("go").onclick=async()=>{
+  const classes=$("classes").value.split(",").map(s=>s.trim()).filter(Boolean);
+  if(!blob||!classes.length)return;
+  $("go").disabled=true; $("out").textContent="Sending…";
+  const b64=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result.split(",")[1]);fr.readAsDataURL(blob)});
+  try{
+    const r=await fetch("/api/predict",{method:"POST",body:JSON.stringify({image:b64,classes})});
+    const j=await r.json();
+    $("out").textContent=JSON.stringify(j,null,2);
+    ctx.putImageData(img,0,0); draw(j);
+  }catch(e){$("out").textContent=String(e)}
+  $("go").disabled=false;
+};
+
+// Best-effort box drawing; response format is shown raw below regardless.
+function findDets(o,acc=[]){
+  if(Array.isArray(o))o.forEach(x=>findDets(x,acc));
+  else if(o&&typeof o==="object"){
+    if(o.box&&typeof o.box==="object")acc.push(o);
+    else Object.values(o).forEach(x=>findDets(x,acc));
+  }
+  return acc;
+}
+function draw(j){
+  ctx.lineWidth=Math.max(2,cv.width/400);ctx.font=`${Math.max(14,cv.width/60)}px sans-serif`;
+  for(const d of findDets(j)){
+    let {x1,y1,x2,y2}=d.box;
+    if([x1,y1,x2,y2].some(v=>v==null))continue;
+    if(Math.max(x1,y1,x2,y2)<=1){x1*=cv.width;x2*=cv.width;y1*=cv.height;y2*=cv.height}
+    ctx.strokeStyle="#0f0";ctx.strokeRect(x1,y1,x2-x1,y2-y1);
+    const t=`${d.name??d.class??""} ${d.confidence?.toFixed?.(2)??""}`;
+    ctx.fillStyle="#0f0";ctx.fillText(t,x1+3,Math.max(14,y1-4));
+  }
+}
+</script></body></html>
