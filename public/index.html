@@ -15,6 +15,7 @@ pre{background:#f4f4f4;padding:1rem;overflow:auto;max-height:300px}
 <input id="classes" type="text" value="person, face" placeholder="e.g. person, red car, helmet"></label>
 <button id="go" disabled>Detect</button> <span id="info"></span>
 <canvas id="cv"></canvas>
+<div id="stats" style="margin-top:1rem;font-weight:600"></div>
 <pre id="out"></pre>
 <script>
 const MAX_W=1920, MAX_H=1080;
@@ -42,11 +43,15 @@ async function load(f){
 $("go").onclick=async()=>{
   const classes=$("classes").value.split(",").map(s=>s.trim()).filter(Boolean);
   if(!blob||!classes.length)return;
-  $("go").disabled=true; $("out").textContent="Sending…";
+  $("go").disabled=true; $("out").textContent="Sending…"; $("stats").textContent="";
   const b64=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result.split(",")[1]);fr.readAsDataURL(blob)});
   try{
+    const t0=performance.now();
     const r=await fetch("/api/predict",{method:"POST",body:JSON.stringify({image:b64,classes})});
-    const j=await r.json();
+    const text=await r.text();
+    const ms=performance.now()-t0;
+    $("stats").textContent=`Inference time: ${ms.toFixed(0)} ms · Response size: ${(new Blob([text]).size/1024).toFixed(2)} KB`;
+    const j=JSON.parse(text);
     $("out").textContent=JSON.stringify(j,null,2);
     ctx.putImageData(img,0,0); draw(j);
   }catch(e){$("out").textContent=String(e)}
